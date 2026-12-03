@@ -95,6 +95,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
     };
     let json = flag("--json");
+    let compact = flag("--compact");
     let all = flag("--all");
     let diff = flag("--diff");
     let gone = flag("--gone");
@@ -169,7 +170,9 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "snapshot" | "snap" | "ss" => {
             let prev = ax::last(&inst);
             let s = ax::snapshot(&inst, SnapOpts { all, ocr, ..Default::default() })?;
-            if json {
+            if json && compact {
+                println!("{}", serde_json::to_string(&s.compact_json())?);
+            } else if json {
                 println!("{}", serde_json::to_string_pretty(&s)?);
             } else if diff {
                 match prev {

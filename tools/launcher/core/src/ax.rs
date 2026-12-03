@@ -247,6 +247,47 @@ impl Snapshot {
         format!("{:016x}", h)
     }
 
+    /// The JSON of `snapshot --json --compact`: the same records with the bulk taken out, for callers that pay per
+    /// byte (an agent pays in tokens on every call). `app`, `pid` and `window` that every element shares move to
+    /// one top-level `common` object; `oid` and `key` (process-local ids) and the inspector's `more` are dropped;
+    /// `layer` stays only where it is not "app"; frames are whole points. `schema` and `rev` are unchanged, so a
+    /// compact snapshot has the same `rev` as the full one.
+    pub fn compact_json(&self) -> Value {
+        let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
+        let Some(els) = v.get_mut("elements").and_then(|e| e.as_array_mut()) else { return v };
+        let mut common = serde_json::Map::new();
+        for k in ["app", "pid", "window"] {
+            let first = els.first().and_then(|e| e.get(k)).cloned();
+            if let Some(f) = first {
+                if els.iter().all(|e| e.get(k) == Some(&f)) {
+                    common.insert(k.into(), f);
+                }
+            }
+        }
+        for e in els.iter_mut() {
+            let Some(o) = e.as_object_mut() else { continue };
+            for k in ["oid", "key", "more"] {
+                o.remove(k);
+            }
+            for k in common.keys() {
+                o.remove(k);
+            }
+            if o.get("layer").and_then(|l| l.as_str()) == Some("app") {
+                o.remove("layer");
+            }
+            if let Some(f) = o.get("frame").and_then(|f| f.as_array()).cloned() {
+                let r: Vec<Value> = f.iter().map(|n| Value::from(n.as_f64().unwrap_or(0.0).round() as i64)).collect();
+                o.insert("frame".into(), Value::Array(r));
+            }
+        }
+        if !common.is_empty() {
+            if let Some(m) = v.as_object_mut() {
+                m.insert("common".into(), Value::Object(common));
+            }
+        }
+        v
+    }
+
     /// Fill `schema` and `rev` once the snapshot is final.
     fn finish(&mut self) {
         self.schema = Self::SCHEMA;
@@ -2571,6 +2612,39 @@ mod tests {
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["schema"], 1);
         assert_eq!(v["rev"], sig);
+    }
+
+    #[test]
+    fn compact_json_hoists_shared_fields_and_keeps_rev() {
+        let mut a = el("e1", 7, "o1", "button", "Go", 100.4);
+        a.window = "UIWindow".into();
+        let mut b = el("e2", 7, "o2", "text", "Hi", 200.0);
+        b.window = "UIWindow".into();
+        let mut snap = Snapshot { elements: vec![a, b], ..Default::default() };
+        snap.finish();
+        let full = serde_json::to_value(&snap).unwrap();
+        let c = snap.compact_json();
+        // shared app, pid and window move to `common`
+        assert_eq!(c["common"], serde_json::json!({"app": "a", "pid": 7, "window": "UIWindow"}));
+        let e0 = &c["elements"][0];
+        assert!(e0.get("app").is_none() && e0.get("pid").is_none() && e0.get("window").is_none());
+        // process-local ids and the "app" layer are dropped, frames are whole points
+        assert!(e0.get("oid").is_none() && e0.get("layer").is_none());
+        assert_eq!(e0["frame"], serde_json::json!([0, 100, 100, 40]));
+        // what an agent acts on is kept, and schema and rev are the same as the full snapshot
+        assert_eq!(e0["ref"], "e1");
+        assert_eq!(e0["label"], "Go");
+        assert_eq!(c["rev"], full["rev"]);
+        assert_eq!(c["schema"], 1);
+        assert!(c.to_string().len() < full.to_string().len());
+        // a field that differs between elements stays on each element, and a non-app layer stays
+        let mut x = el("e1", 1, "o1", "button", "Go", 0.0);
+        x.layer = "system".into();
+        let y = el("e2", 2, "o2", "text", "Hi", 50.0);
+        let c2 = Snapshot { elements: vec![x, y], ..Default::default() }.compact_json();
+        assert!(c2["common"].get("pid").is_none());
+        assert_eq!(c2["elements"][0]["pid"], 1);
+        assert_eq!(c2["elements"][0]["layer"], "system");
     }
 
     #[test]

@@ -27,6 +27,9 @@ status bar: 2:23 AM | Cellular: No signal | 100% battery power: Not charging
   version of the JSON, and `"rev"`, a 16-digit hash of what is on screen (each element's ref, role, label, value and
   frame rounded to whole points; the status bar and OCR text are left out). The same screen gives the same `rev`, so a
   caller can ask "did my tap change the screen" by comparing two short strings.
+- **`--compact` for callers that pay per byte.** `snapshot --json --compact` (MCP: `json=true compact=true`) prints one line:
+  `app`, `pid` and `window` that every element shares move to one `common` object, `oid`, `key` and `more` are dropped,
+  `layer` stays only where it is not `app`, and frames are whole points. `schema` and `rev` are the same as in the full JSON.
 - **Actions answer with the result.** `tap`, `long_press`, `type`, `key`, `scroll`, `scroll_to`, `swipe`,
   `press`, `open_url`, `app_launch` and `app_terminate` wait until the screen has settled (no new frames and no
   transition still running) and answer with the next snapshot, or only the changes (`after: "diff"`), or nothing
